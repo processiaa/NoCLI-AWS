@@ -4,7 +4,7 @@
 
 **NoCLI AWS** es una aplicacion de escritorio Open Source disenada para gestionar servicios de AWS de forma visual, sin depender de acceso a la consola web (`aws.amazon.com`) ni requerir `aws-cli` preinstalado.
 
-En muchos entornos corporativos, los equipos de seguridad bloquean la consola web y entregan unicamente credenciales programaticas temporales (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION_TOKEN`). NoCLI AWS elimina la friccion de usar PowerShell o Bash permitiendo pegar el bloque de credenciales tal como lo entregan para explorar Amazon S3 y operar imagenes Docker con Amazon ECR en segundos.
+En muchos entornos corporativos, los equipos de seguridad bloquean la consola web y entregan unicamente credenciales programaticas temporales (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION_TOKEN`). NoCLI AWS elimina la friccion de usar PowerShell o Bash permitiendo pegar el bloque de credenciales tal como lo entregan para gestionar Amazon S3, Amazon ECR, AWS SSM Parameter Store y AWS Secrets Manager en segundos.
 
 ---
 
@@ -29,8 +29,18 @@ En muchos entornos corporativos, los equipos de seguridad bloquean la consola we
 - **Asistente visual de Push y Pull**: Etiqueta y sube imagenes locales hacia ECR o descarga imagenes de ECR a tu PC con progreso por capas.
 - **Generador de comandos PowerShell (Respaldo)**: Genera comandos listos para copiar tanto en **Modo Directo (sin necesitar AWS CLI instalado)** como en **Modo Estandar con AWS CLI**.
 
-### 4. Traduccion Clara de Errores de Permisos IAM
-- Convierte respuestas `AccessDenied` de AWS en mensajes comprensibles indicando la accion IAM exacta restringida en el token (`s3:PutObject`, `s3:DeleteObject`, `ecr:GetAuthorizationToken`, etc.).
+### 4. Gestor de AWS SSM Parameter Store
+- **Navegacion jerarquica y soporte para IAM restringido**: Lista parametros con paginacion, filtros por tipo (`String`, `SecureString`, `StringList`), accesos rapidos por prefijo y consulta directa por ruta o nombre exacto (usando `ssm:GetParametersByPath` automaticamente si `ssm:DescribeParameters` esta bloqueado).
+- **Descifrado KMS bajo demanda**: Los valores `SecureString` permanecen ocultos por defecto y solo se descifran (`WithDecryption: true`) al solicitarlo, con vista formateada para JSON y listas para `StringList`.
+- **CRUD completo, Historial y Exportacion `.env`**: Crea, actualiza (generando nueva version) y elimina parametros, consulta el historial de versiones (`GetParameterHistory`) y exporta los parametros visibles en formato `.env`.
+
+### 5. Inspector de AWS Secrets Manager
+- **Acceso directo por nombre o ARN y secretos eliminados**: Filtra secretos por nombre, descripcion o tags, permite ver secretos pendientes de eliminacion y abrir un secreto directo por nombre o ARN incluso sin permiso `secretsmanager:ListSecrets`.
+- **Revelado bajo demanda y selector de versiones**: Los valores secretos nunca se descargan automaticamente al navegar; solo se descifran al pulsar revelar, soportando `AWSCURRENT`, `AWSPREVIOUS` o cualquier `VersionId`.
+- **Vista dual Clave/Valor y JSON Raw + Editor Visual**: Muestra secretos JSON en una tabla Clave/Valor con enmascaramiento y copiado por campo, boton de copiado como `.env`, editor visual Clave/Valor o texto plano, eliminacion segura con ventana de recuperacion (7 a 30 dias) o eliminacion inmediata, y restauracion de secretos.
+
+### 6. Traduccion Clara de Errores de Permisos IAM
+- Convierte respuestas `AccessDenied` de AWS en mensajes comprensibles indicando la accion IAM exacta restringida en el token (`s3:PutObject`, `ecr:GetAuthorizationToken`, `ssm:GetParameter`, `secretsmanager:GetSecretValue`, `kms:Decrypt`, etc.).
 
 ---
 
@@ -49,6 +59,8 @@ Por seguridad y rendimiento, la interfaz grafica (Renderer) nunca se comunica di
 |  | - Vista Smart Paste   |             | - Sesiones en RAM     |  |
 |  | - Explorador S3       |             | - Streams Multipart   |  |
 |  | - Gestor ECR / Docker |             | - API Dockerode       |  |
+|  | - Parameter Store SSM |             | - API Parameter Store |  |
+|  | - Secrets Manager UI  |             | - API Secrets Manager |  |
 |  +-----------------------+             +-----------+-----------+  |
 +----------------------------------------------------|--------------+
                                                      |
@@ -60,7 +72,9 @@ Por seguridad y rendimiento, la interfaz grafica (Renderer) nunca se comunica di
       | - STS (GetCallerIdentity) |                         | - Docker Engine Daemon    |
       | - S3 (Buckets y Objetos)  |                         |   (//./pipe/docker_engine)|
       | - ECR (Repos y AuthToken) |                         |   (/var/run/docker.sock)  |
-      +---------------------------+                         +---------------------------+
+      | - SSM Parameter Store     |                         +---------------------------+
+      | - Secrets Manager         |
+      +---------------------------+
 ```
 
 ---
@@ -106,12 +120,12 @@ npm run linux   # Linux (.AppImage)
 
 ## Hoja de Ruta (Roadmap)
 
-NoCLI AWS inicia con **Amazon S3** y **Amazon ECR**, sobre una arquitectura modular preparada para sumar nuevos servicios:
+NoCLI AWS incluye **Amazon S3**, **Amazon ECR**, **AWS SSM Parameter Store** y **AWS Secrets Manager**, sobre una arquitectura modular preparada para sumar nuevos servicios:
 - [x] Parser Smart Paste STS y gestor de sesiones
 - [x] Explorador de archivos Amazon S3 (Multipart Upload, Vista Previa, Presigned URLs)
 - [x] Gestor de imagenes Amazon ECR y Docker local
+- [x] Inspector para AWS Secrets Manager y SSM Parameter Store
 - [ ] Visor de logs para Amazon CloudWatch Logs
-- [ ] Inspector para AWS Secrets Manager y SSM Parameter Store
 - [ ] Visor y envio de mensajes para Amazon SQS
 - [ ] Explorador de tablas para Amazon DynamoDB
 
