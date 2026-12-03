@@ -10,6 +10,9 @@ import type {
   AwsCredentialsInput,
   AwsIdentity,
   SavedProfileMeta,
+  SecretCreateInput,
+  SecretUpdateValueInput,
+  SsmPutParameterInput,
   TransferProgressEvent
 } from '../shared/types'
 
@@ -62,7 +65,7 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     autoHideMenuBar: true,
-    title: 'NoCLI AWS - Gestor de Escritorio S3 y ECR',
+    title: 'NoCLI AWS - S3, ECR, Parameter Store & Secrets Manager',
     backgroundColor: '#0f172a',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -572,6 +575,158 @@ function registerIpcHandlers(): void {
       }
     }
   )
+
+  // ==================== AWS SSM PARAMETER STORE ====================
+
+  ipcMain.handle(
+    'ssm:list-parameters',
+    async (
+      _event,
+      params?: { pathPrefix?: string; nameFilter?: string; nextToken?: string }
+    ) => {
+      try {
+        const result = await awsManager.listSsmParameters(params)
+        return { success: true as const, data: result }
+      } catch (error) {
+        return toFailureResponse(error, 'ssm:DescribeParameters')
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'ssm:get-parameter',
+    async (_event, params: { name: string; withDecryption?: boolean }) => {
+      try {
+        const result = await awsManager.getSsmParameterValue(
+          params.name,
+          params.withDecryption ?? true
+        )
+        return { success: true as const, data: result }
+      } catch (error) {
+        return toFailureResponse(error, 'ssm:GetParameter')
+      }
+    }
+  )
+
+  ipcMain.handle('ssm:put-parameter', async (_event, input: SsmPutParameterInput) => {
+    try {
+      const result = await awsManager.putSsmParameter(input)
+      return { success: true as const, data: result }
+    } catch (error) {
+      return toFailureResponse(error, 'ssm:PutParameter')
+    }
+  })
+
+  ipcMain.handle('ssm:delete-parameter', async (_event, name: string) => {
+    try {
+      const result = await awsManager.deleteSsmParameter(name)
+      return { success: true as const, data: result }
+    } catch (error) {
+      return toFailureResponse(error, 'ssm:DeleteParameter')
+    }
+  })
+
+  ipcMain.handle(
+    'ssm:get-parameter-history',
+    async (_event, params: { name: string; withDecryption?: boolean }) => {
+      try {
+        const result = await awsManager.getSsmParameterHistory(
+          params.name,
+          params.withDecryption ?? false
+        )
+        return { success: true as const, data: result }
+      } catch (error) {
+        return toFailureResponse(error, 'ssm:GetParameterHistory')
+      }
+    }
+  )
+
+  // ==================== AWS SECRETS MANAGER ====================
+
+  ipcMain.handle(
+    'secrets:list',
+    async (
+      _event,
+      params?: { filterText?: string; includePlannedDeletion?: boolean; nextToken?: string }
+    ) => {
+      try {
+        const result = await awsManager.listSecrets(params)
+        return { success: true as const, data: result }
+      } catch (error) {
+        return toFailureResponse(error, 'secretsmanager:ListSecrets')
+      }
+    }
+  )
+
+  ipcMain.handle('secrets:describe', async (_event, secretId: string) => {
+    try {
+      const result = await awsManager.describeSecret(secretId)
+      return { success: true as const, data: result }
+    } catch (error) {
+      return toFailureResponse(error, 'secretsmanager:DescribeSecret')
+    }
+  })
+
+  ipcMain.handle(
+    'secrets:get-value',
+    async (
+      _event,
+      params: { secretId: string; versionId?: string; versionStage?: string }
+    ) => {
+      try {
+        const result = await awsManager.getSecretValue(params)
+        return { success: true as const, data: result }
+      } catch (error) {
+        return toFailureResponse(error, 'secretsmanager:GetSecretValue')
+      }
+    }
+  )
+
+  ipcMain.handle('secrets:create', async (_event, input: SecretCreateInput) => {
+    try {
+      const result = await awsManager.createSecret(input)
+      return { success: true as const, data: result }
+    } catch (error) {
+      return toFailureResponse(error, 'secretsmanager:CreateSecret')
+    }
+  })
+
+  ipcMain.handle('secrets:update-value', async (_event, input: SecretUpdateValueInput) => {
+    try {
+      const result = await awsManager.updateSecretValue(input)
+      return { success: true as const, data: result }
+    } catch (error) {
+      return toFailureResponse(error, 'secretsmanager:PutSecretValue')
+    }
+  })
+
+  ipcMain.handle(
+    'secrets:delete',
+    async (
+      _event,
+      params: {
+        secretId: string
+        recoveryWindowInDays?: number
+        forceDeleteWithoutRecovery?: boolean
+      }
+    ) => {
+      try {
+        const result = await awsManager.deleteSecret(params)
+        return { success: true as const, data: result }
+      } catch (error) {
+        return toFailureResponse(error, 'secretsmanager:DeleteSecret')
+      }
+    }
+  )
+
+  ipcMain.handle('secrets:restore', async (_event, secretId: string) => {
+    try {
+      const result = await awsManager.restoreSecret(secretId)
+      return { success: true as const, data: result }
+    } catch (error) {
+      return toFailureResponse(error, 'secretsmanager:RestoreSecret')
+    }
+  })
 }
 
 // Garantizar una unica instancia para evitar bloqueos de cache (Access is denied 0x5 en GPUCache/Cache)

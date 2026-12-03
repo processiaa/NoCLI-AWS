@@ -127,6 +127,94 @@ export function translateAwsOrDockerError(
     }
   }
 
+  // 5b. Errores especificos de SSM Parameter Store
+  if (name === 'ParameterNotFound') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message: 'El parametro solicitado no existe en Parameter Store en la region actual.'
+    }
+  }
+
+  if (name === 'ParameterAlreadyExists') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message:
+        'Ya existe un parametro con ese nombre. Activa la opcion de sobrescribir o elige otro nombre.'
+    }
+  }
+
+  if (name === 'ParameterLimitExceeded' || name === 'ParameterMaxVersionLimitExceeded') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message:
+        'Se alcanzo el limite de parametros o versiones permitidas en AWS Systems Manager Parameter Store.'
+    }
+  }
+
+  if (name === 'InvalidKeyId' || name === 'InvalidFilterValue' || name === 'HierarchyLevelLimitExceededException') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message: `Parametro o clave KMS invalida en Parameter Store: ${rawMessage}`
+    }
+  }
+
+  // 5c. Errores especificos de AWS Secrets Manager
+  if (name === 'ResourceNotFoundException') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message: 'No se encontro el secreto o la version solicitada en Secrets Manager en esta region.'
+    }
+  }
+
+  if (name === 'ResourceExistsException') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message:
+        'Ya existe un secreto con ese nombre (o esta pendiente de eliminacion). Usa otro nombre o restaura el existente.'
+    }
+  }
+
+  if (name === 'DecryptionFailure') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: true,
+      message:
+        'No se pudo descifrar el secreto con AWS KMS. Verifica que tu rol tenga permiso kms:Decrypt sobre la llave KMS asociada.'
+    }
+  }
+
+  if (name === 'EncryptionFailure') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: true,
+      message:
+        'No se pudo cifrar el secreto con AWS KMS. Verifica el ID de la llave KMS y el permiso kms:GenerateDataKey.'
+    }
+  }
+
+  if (name === 'InvalidRequestException') {
+    return {
+      errorCode: name,
+      isExpiredToken: false,
+      isAccessDenied: false,
+      message: `Solicitud rechazada por Secrets Manager: ${rawMessage}`
+    }
+  }
+
   // 6. Errores de red / proxy corporativo
   if (
     name === 'ENOTFOUND' ||
@@ -194,7 +282,35 @@ function buildFriendlyPermissionText(permission: string): string {
     'ecr:GetLifecyclePolicyPreview':
       'Tu token no tiene permisos para ver la simulacion de impacto de Lifecycle (ecr:GetLifecyclePolicyPreview).',
     'ecr:StartLifecyclePolicyPreview':
-      'Tu token no tiene permisos para iniciar una simulacion de impacto de Lifecycle en ECR (ecr:StartLifecyclePolicyPreview).'
+      'Tu token no tiene permisos para iniciar una simulacion de impacto de Lifecycle en ECR (ecr:StartLifecyclePolicyPreview).',
+    'ssm:DescribeParameters':
+      'Tu token no tiene permisos para listar todos los parametros de Parameter Store (ssm:DescribeParameters). Puedes consultar una ruta especifica (ej. /prod/app/) o un nombre exacto arriba.',
+    'ssm:GetParametersByPath':
+      'Tu token no tiene permisos para consultar parametros por ruta en Parameter Store (ssm:GetParametersByPath).',
+    'ssm:GetParameter':
+      'Tu token no tiene permisos para leer el valor de este parametro (ssm:GetParameter o kms:Decrypt si es SecureString).',
+    'ssm:PutParameter':
+      'Tu token no tiene permisos para crear o actualizar parametros en Parameter Store (ssm:PutParameter).',
+    'ssm:DeleteParameter':
+      'Tu token no tiene permisos para eliminar parametros en Parameter Store (ssm:DeleteParameter).',
+    'ssm:GetParameterHistory':
+      'Tu token no tiene permisos para consultar el historial de versiones de este parametro (ssm:GetParameterHistory).',
+    'secretsmanager:ListSecrets':
+      'Tu token no tiene permisos para listar todos los secretos de la cuenta (secretsmanager:ListSecrets). Puedes escribir el nombre exacto o ARN del secreto arriba.',
+    'secretsmanager:DescribeSecret':
+      'Tu token no tiene permisos para inspeccionar los metadatos de este secreto (secretsmanager:DescribeSecret).',
+    'secretsmanager:GetSecretValue':
+      'Tu token no tiene permisos para revelar el valor de este secreto (secretsmanager:GetSecretValue o kms:Decrypt).',
+    'secretsmanager:CreateSecret':
+      'Tu token no tiene permisos para crear nuevos secretos en Secrets Manager (secretsmanager:CreateSecret).',
+    'secretsmanager:PutSecretValue':
+      'Tu token no tiene permisos para actualizar el valor de este secreto (secretsmanager:PutSecretValue).',
+    'secretsmanager:DeleteSecret':
+      'Tu token no tiene permisos para eliminar este secreto (secretsmanager:DeleteSecret).',
+    'secretsmanager:RestoreSecret':
+      'Tu token no tiene permisos para restaurar un secreto marcado para eliminacion (secretsmanager:RestoreSecret).',
+    'kms:Decrypt':
+      'Tu token no tiene permisos en AWS KMS para descifrar este valor (kms:Decrypt).'
   }
 
   if (descriptions[permission]) {

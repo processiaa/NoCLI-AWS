@@ -14,6 +14,15 @@ import type {
   S3ListObjectsResult,
   S3PreviewResult,
   SavedProfileMeta,
+  SecretCreateInput,
+  SecretDetail,
+  SecretListResult,
+  SecretUpdateValueInput,
+  SecretValueResult,
+  SsmListParametersResult,
+  SsmParameterDetail,
+  SsmParameterHistoryItem,
+  SsmPutParameterInput,
   TransferProgressEvent
 } from '../shared/types'
 
@@ -189,6 +198,71 @@ export const api = {
     targetTag?: string
   }): Promise<ApiResponse<PowerShellCommandBundle>> =>
     ipcRenderer.invoke('ecr:powershell-commands', params),
+
+  // AWS SSM Parameter Store
+  listSsmParameters: (params?: {
+    pathPrefix?: string
+    nameFilter?: string
+    nextToken?: string
+  }): Promise<ApiResponse<SsmListParametersResult>> =>
+    ipcRenderer.invoke('ssm:list-parameters', params),
+
+  getSsmParameter: (params: {
+    name: string
+    withDecryption?: boolean
+  }): Promise<ApiResponse<SsmParameterDetail>> =>
+    ipcRenderer.invoke('ssm:get-parameter', params),
+
+  putSsmParameter: (
+    input: SsmPutParameterInput
+  ): Promise<ApiResponse<{ name: string; version: number; tier?: string }>> =>
+    ipcRenderer.invoke('ssm:put-parameter', input),
+
+  deleteSsmParameter: (name: string): Promise<ApiResponse<boolean>> =>
+    ipcRenderer.invoke('ssm:delete-parameter', name),
+
+  getSsmParameterHistory: (params: {
+    name: string
+    withDecryption?: boolean
+  }): Promise<ApiResponse<SsmParameterHistoryItem[]>> =>
+    ipcRenderer.invoke('ssm:get-parameter-history', params),
+
+  // AWS Secrets Manager
+  listSecrets: (params?: {
+    filterText?: string
+    includePlannedDeletion?: boolean
+    nextToken?: string
+  }): Promise<ApiResponse<SecretListResult>> => ipcRenderer.invoke('secrets:list', params),
+
+  describeSecret: (secretId: string): Promise<ApiResponse<SecretDetail>> =>
+    ipcRenderer.invoke('secrets:describe', secretId),
+
+  getSecretValue: (params: {
+    secretId: string
+    versionId?: string
+    versionStage?: string
+  }): Promise<ApiResponse<SecretValueResult>> =>
+    ipcRenderer.invoke('secrets:get-value', params),
+
+  createSecret: (
+    input: SecretCreateInput
+  ): Promise<ApiResponse<{ arn: string; name: string; versionId?: string }>> =>
+    ipcRenderer.invoke('secrets:create', input),
+
+  updateSecretValue: (
+    input: SecretUpdateValueInput
+  ): Promise<ApiResponse<{ arn: string; name: string; versionId?: string }>> =>
+    ipcRenderer.invoke('secrets:update-value', input),
+
+  deleteSecret: (params: {
+    secretId: string
+    recoveryWindowInDays?: number
+    forceDeleteWithoutRecovery?: boolean
+  }): Promise<ApiResponse<{ arn: string; name: string; deletionDate?: string }>> =>
+    ipcRenderer.invoke('secrets:delete', params),
+
+  restoreSecret: (secretId: string): Promise<ApiResponse<{ arn: string; name: string }>> =>
+    ipcRenderer.invoke('secrets:restore', secretId),
 
   // Eventos de progreso en tiempo real
   onTransferProgress: (callback: (event: TransferProgressEvent) => void): (() => void) => {

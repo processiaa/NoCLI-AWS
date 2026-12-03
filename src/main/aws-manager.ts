@@ -27,6 +27,26 @@ import {
   StartLifecyclePolicyPreviewCommand,
   GetLifecyclePolicyPreviewCommand
 } from '@aws-sdk/client-ecr'
+import {
+  SSMClient,
+  DescribeParametersCommand,
+  GetParametersByPathCommand,
+  GetParameterCommand,
+  PutParameterCommand,
+  DeleteParameterCommand,
+  GetParameterHistoryCommand,
+  type ParameterStringFilter
+} from '@aws-sdk/client-ssm'
+import {
+  SecretsManagerClient,
+  ListSecretsCommand,
+  DescribeSecretCommand,
+  GetSecretValueCommand,
+  CreateSecretCommand,
+  PutSecretValueCommand,
+  DeleteSecretCommand,
+  RestoreSecretCommand
+} from '@aws-sdk/client-secrets-manager'
 import type {
   AwsCredentialsInput,
   AwsIdentity,
@@ -43,6 +63,17 @@ import type {
   S3ListObjectsResult,
   S3ObjectItem,
   S3PreviewResult,
+  SecretCreateInput,
+  SecretDetail,
+  SecretListItem,
+  SecretListResult,
+  SecretUpdateValueInput,
+  SecretValueResult,
+  SsmListParametersResult,
+  SsmParameterDetail,
+  SsmParameterHistoryItem,
+  SsmParameterMetadata,
+  SsmPutParameterInput,
   TransferProgressEvent
 } from '../shared/types'
 import { translateAwsOrDockerError } from './error-translator'
@@ -101,6 +132,8 @@ const TEXT_EXTENSIONS = new Set([
 class AwsManager {
   private s3Client: S3Client | null = null
   private ecrClient: ECRClient | null = null
+  private ssmClient: SSMClient | null = null
+  private secretsClient: SecretsManagerClient | null = null
   private currentCredentials: AwsCredentialsInput | null = null
   private currentIdentity: AwsIdentity | null = null
   private activeTransfers = new Map<string, ActiveTransferControl>()
@@ -138,6 +171,8 @@ class AwsManager {
       followRegionRedirects: true
     })
     this.ecrClient = new ECRClient(clientConfig)
+    this.ssmClient = new SSMClient(clientConfig)
+    this.secretsClient = new SecretsManagerClient(clientConfig)
     this.currentCredentials = normalizedCreds
 
     const identity: AwsIdentity = {
@@ -171,6 +206,8 @@ class AwsManager {
       followRegionRedirects: true
     })
     this.ecrClient = new ECRClient(clientConfig)
+    this.ssmClient = new SSMClient(clientConfig)
+    this.secretsClient = new SecretsManagerClient(clientConfig)
     this.currentCredentials = updatedCreds
     this.currentIdentity = {
       ...this.currentIdentity,
@@ -191,8 +228,12 @@ class AwsManager {
     this.activeTransfers.clear()
     this.s3Client?.destroy()
     this.ecrClient?.destroy()
+    this.ssmClient?.destroy()
+    this.secretsClient?.destroy()
     this.s3Client = null
     this.ecrClient = null
+    this.ssmClient = null
+    this.secretsClient = null
     this.currentCredentials = null
     this.currentIdentity = null
   }
@@ -225,6 +266,20 @@ class AwsManager {
       throw new Error('No hay una sesion de AWS activa. Conecta tus credenciales primero.')
     }
     return this.ecrClient
+  }
+
+  private requireSSM(): SSMClient {
+    if (!this.ssmClient) {
+      throw new Error('No hay una sesion de AWS activa. Conecta tus credenciales primero.')
+    }
+    return this.ssmClient
+  }
+
+  private requireSecretsManager(): SecretsManagerClient {
+    if (!this.secretsClient) {
+      throw new Error('No hay una sesion de AWS activa. Conecta tus credenciales primero.')
+    }
+    return this.secretsClient
   }
 
   // ==================== AMAZON S3 ====================
@@ -1046,6 +1101,462 @@ class AwsManager {
       expiringImageTotalCount: 0,
       archiveImageTotalCount: 0,
       items: []
+    }
+  }
+
+  // ==================== AWS SSM PARAMETER STORE ====================
+
+  async listSsmParameters(params?: {
+    pathPrefix?: string
+    nameFilter?: string
+    nextToken?: string
+  }): Promise<SsmListParametersResult> {
+    const ssm = this.requireSSM()
+    const pathPrefix = params?.pathPrefix?.trim() || ''
+    const nameFilter = params?.nameFilter?.trim() || ''
+
+    const filters: ParameterStringFilter[] = []
+    if (pathPrefix) {
+      filters.push({
+        Key: 'Name',
+        Option: 'BeginsWith',
+        Values: [pathPrefix]
+      })
+    } else if (nameFilter) {
+      filters.push({
+        Key: 'Name',
+        Option: nameFilter.startsWith('/') ? 'BeginsWith' : 'Contains',
+        Values: [nameFilter]
+      })
+    }
+
+    try {
+      const resp = await ssm.send(
+        new DescribeParametersCommand({
+          ParameterFilters: filters.length > 0 ? filters : undefined,
+          MaxResults: 50,
+          NextToken: params?.nextToken
+        })
+      )
+
+      const parameters: SsmParameterMetadata[] = (resp.Parameters || [])
+        .filter((p) => Boolean(p.Name))
+        .map((p) => ({
+          name: p.Name!,
+          type: p.Type || 'String',
+          version: p.Version ?? 1,
+          lastModifiedDate: p.LastModifiedDate ? p.LastModifiedDate.toISOString() : undefined,
+          lastModifiedUser: p.LastModifiedUser,
+          description: p.Description,
+          tier: p.Tier || 'Standard',
+          keyId: p.KeyId,
+          dataType: p.DataType,
+          allowedPattern: p.AllowedPattern
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+
+      return {
+        parameters,
+        nextToken: resp.NextToken,
+        source: 'describe'
+      }
+    } catch (error) {
+      const translated = translateAwsOrDockerError(error, 'ssm:DescribeParameters')
+      if (translated.isAccessDenied) {
+        // Fallback: si el usuario proporciono una ruta (ej. /prod/app/), intentar GetParametersByPath
+        const candidatePath = pathPrefix || (nameFilter.startsWith('/') ? nameFilter : '')
+        if (candidatePath) {
+          try {
+            const byPathResp = await ssm.send(
+              new GetParametersByPathCommand({
+                Path: candidatePath,
+                Recursive: true,
+                WithDecryption: false,
+                MaxResults: 10,
+                NextToken: params?.nextToken
+              })
+            )
+
+            const parameters: SsmParameterMetadata[] = (byPathResp.Parameters || [])
+              .filter((p) => Boolean(p.Name))
+              .map((p) => ({
+                name: p.Name!,
+                type: p.Type || 'String',
+                version: p.Version ?? 1,
+                lastModifiedDate: p.LastModifiedDate
+                  ? p.LastModifiedDate.toISOString()
+                  : undefined,
+                dataType: p.DataType
+              }))
+              .sort((a, b) => a.name.localeCompare(b.name))
+
+            return {
+              parameters,
+              nextToken: byPathResp.NextToken,
+              source: 'by-path'
+            }
+          } catch {
+            // Si tambien falla by-path, reportar restriccion amigable
+          }
+        }
+
+        return {
+          parameters: [],
+          source: 'describe',
+          listRestricted: true,
+          restrictionMessage: translated.message
+        }
+      }
+      throw error
+    }
+  }
+
+  async getSsmParameterValue(name: string, withDecryption = true): Promise<SsmParameterDetail> {
+    const ssm = this.requireSSM()
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      throw new Error('Ingresa el nombre del parametro que deseas consultar.')
+    }
+
+    const resp = await ssm.send(
+      new GetParameterCommand({
+        Name: trimmedName,
+        WithDecryption: withDecryption
+      })
+    )
+
+    const p = resp.Parameter
+    if (!p || !p.Name) {
+      throw new Error('AWS Parameter Store no devolvio los datos del parametro solicitado.')
+    }
+
+    return {
+      name: p.Name,
+      type: p.Type || 'String',
+      value: p.Value ?? '',
+      version: p.Version ?? 1,
+      arn: p.ARN,
+      lastModifiedDate: p.LastModifiedDate ? p.LastModifiedDate.toISOString() : undefined,
+      dataType: p.DataType,
+      decrypted: withDecryption
+    }
+  }
+
+  async putSsmParameter(
+    input: SsmPutParameterInput
+  ): Promise<{ name: string; version: number; tier?: string }> {
+    const ssm = this.requireSSM()
+    const name = input.name.trim()
+    if (!name) {
+      throw new Error('El nombre del parametro no puede estar vacio.')
+    }
+    if (!input.value && input.value !== '') {
+      throw new Error('Debes ingresar un valor para el parametro.')
+    }
+
+    const resp = await ssm.send(
+      new PutParameterCommand({
+        Name: name,
+        Value: input.value,
+        Type: input.type,
+        Description: input.description?.trim() || undefined,
+        Tier: input.tier || 'Standard',
+        KeyId: input.type === 'SecureString' ? input.keyId?.trim() || undefined : undefined,
+        Overwrite: input.overwrite
+      })
+    )
+
+    return {
+      name,
+      version: resp.Version ?? 1,
+      tier: resp.Tier
+    }
+  }
+
+  async deleteSsmParameter(name: string): Promise<boolean> {
+    const ssm = this.requireSSM()
+    const trimmed = name.trim()
+    if (!trimmed) {
+      throw new Error('Especifica el nombre del parametro a eliminar.')
+    }
+
+    await ssm.send(
+      new DeleteParameterCommand({
+        Name: trimmed
+      })
+    )
+    return true
+  }
+
+  async getSsmParameterHistory(
+    name: string,
+    withDecryption = false
+  ): Promise<SsmParameterHistoryItem[]> {
+    const ssm = this.requireSSM()
+    const trimmed = name.trim()
+    if (!trimmed) return []
+
+    const resp = await ssm.send(
+      new GetParameterHistoryCommand({
+        Name: trimmed,
+        WithDecryption: withDecryption,
+        MaxResults: 50
+      })
+    )
+
+    return (resp.Parameters || [])
+      .map((item) => ({
+        name: item.Name || trimmed,
+        type: item.Type || 'String',
+        value: item.Value,
+        version: item.Version ?? 1,
+        lastModifiedDate: item.LastModifiedDate ? item.LastModifiedDate.toISOString() : undefined,
+        lastModifiedUser: item.LastModifiedUser,
+        description: item.Description,
+        labels: item.Labels || []
+      }))
+      .sort((a, b) => b.version - a.version)
+  }
+
+  // ==================== AWS SECRETS MANAGER ====================
+
+  async listSecrets(params?: {
+    filterText?: string
+    includePlannedDeletion?: boolean
+    nextToken?: string
+  }): Promise<SecretListResult> {
+    const sm = this.requireSecretsManager()
+    const filterText = params?.filterText?.trim() || ''
+
+    try {
+      const resp = await sm.send(
+        new ListSecretsCommand({
+          MaxResults: 100,
+          IncludePlannedDeletion: Boolean(params?.includePlannedDeletion),
+          NextToken: params?.nextToken,
+          Filters: filterText
+            ? [
+                {
+                  Key: 'name',
+                  Values: [filterText]
+                }
+              ]
+            : undefined
+        })
+      )
+
+      const secrets: SecretListItem[] = (resp.SecretList || [])
+        .filter((s) => Boolean(s.Name || s.ARN))
+        .map((s) => ({
+          arn: s.ARN || '',
+          name: s.Name || s.ARN || '',
+          description: s.Description,
+          kmsKeyId: s.KmsKeyId,
+          rotationEnabled: Boolean(s.RotationEnabled),
+          lastChangedDate: s.LastChangedDate ? s.LastChangedDate.toISOString() : undefined,
+          lastAccessedDate: s.LastAccessedDate ? s.LastAccessedDate.toISOString() : undefined,
+          lastRotatedDate: s.LastRotatedDate ? s.LastRotatedDate.toISOString() : undefined,
+          createdDate: s.CreatedDate ? s.CreatedDate.toISOString() : undefined,
+          deletedDate: s.DeletedDate ? s.DeletedDate.toISOString() : undefined,
+          tags: (s.Tags || [])
+            .filter((t) => Boolean(t.Key))
+            .map((t) => ({ key: t.Key!, value: t.Value || '' }))
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+
+      return {
+        secrets,
+        nextToken: resp.NextToken
+      }
+    } catch (error) {
+      const translated = translateAwsOrDockerError(error, 'secretsmanager:ListSecrets')
+      if (translated.isAccessDenied) {
+        return {
+          secrets: [],
+          listRestricted: true,
+          restrictionMessage: translated.message
+        }
+      }
+      throw error
+    }
+  }
+
+  async describeSecret(secretId: string): Promise<SecretDetail> {
+    const sm = this.requireSecretsManager()
+    const trimmed = secretId.trim()
+    if (!trimmed) {
+      throw new Error('Ingresa el nombre o ARN del secreto.')
+    }
+
+    const resp = await sm.send(
+      new DescribeSecretCommand({
+        SecretId: trimmed
+      })
+    )
+
+    return {
+      arn: resp.ARN || '',
+      name: resp.Name || trimmed,
+      description: resp.Description,
+      kmsKeyId: resp.KmsKeyId,
+      rotationEnabled: Boolean(resp.RotationEnabled),
+      lastChangedDate: resp.LastChangedDate ? resp.LastChangedDate.toISOString() : undefined,
+      lastAccessedDate: resp.LastAccessedDate ? resp.LastAccessedDate.toISOString() : undefined,
+      lastRotatedDate: resp.LastRotatedDate ? resp.LastRotatedDate.toISOString() : undefined,
+      createdDate: resp.CreatedDate ? resp.CreatedDate.toISOString() : undefined,
+      deletedDate: resp.DeletedDate ? resp.DeletedDate.toISOString() : undefined,
+      owningService: resp.OwningService,
+      versionIdsToStages: resp.VersionIdsToStages || {},
+      tags: (resp.Tags || [])
+        .filter((t) => Boolean(t.Key))
+        .map((t) => ({ key: t.Key!, value: t.Value || '' }))
+    }
+  }
+
+  async getSecretValue(params: {
+    secretId: string
+    versionId?: string
+    versionStage?: string
+  }): Promise<SecretValueResult> {
+    const sm = this.requireSecretsManager()
+    const trimmed = params.secretId.trim()
+    if (!trimmed) {
+      throw new Error('Ingresa el nombre o ARN del secreto a revelar.')
+    }
+
+    const resp = await sm.send(
+      new GetSecretValueCommand({
+        SecretId: trimmed,
+        VersionId: params.versionId || undefined,
+        VersionStage: !params.versionId ? params.versionStage || undefined : undefined
+      })
+    )
+
+    let isBinary = false
+    let binaryBase64: string | undefined
+    const secretString = resp.SecretString
+
+    if (secretString === undefined && resp.SecretBinary) {
+      isBinary = true
+      binaryBase64 = Buffer.from(resp.SecretBinary).toString('base64')
+    }
+
+    let isJsonObject = false
+    if (secretString) {
+      try {
+        const parsed = JSON.parse(secretString)
+        isJsonObject = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      } catch {
+        isJsonObject = false
+      }
+    }
+
+    return {
+      arn: resp.ARN || '',
+      name: resp.Name || trimmed,
+      versionId: resp.VersionId,
+      versionStages: resp.VersionStages || [],
+      createdDate: resp.CreatedDate ? resp.CreatedDate.toISOString() : undefined,
+      secretString,
+      isBinary,
+      binaryBase64,
+      isJsonObject
+    }
+  }
+
+  async createSecret(input: SecretCreateInput): Promise<{ arn: string; name: string; versionId?: string }> {
+    const sm = this.requireSecretsManager()
+    const name = input.name.trim()
+    if (!name) {
+      throw new Error('El nombre del secreto no puede estar vacio.')
+    }
+    if (!input.secretString) {
+      throw new Error('Debes ingresar un valor inicial para el secreto.')
+    }
+
+    const resp = await sm.send(
+      new CreateSecretCommand({
+        Name: name,
+        Description: input.description?.trim() || undefined,
+        SecretString: input.secretString,
+        KmsKeyId: input.kmsKeyId?.trim() || undefined
+      })
+    )
+
+    return {
+      arn: resp.ARN || '',
+      name: resp.Name || name,
+      versionId: resp.VersionId
+    }
+  }
+
+  async updateSecretValue(
+    input: SecretUpdateValueInput
+  ): Promise<{ arn: string; name: string; versionId?: string }> {
+    const sm = this.requireSecretsManager()
+    const secretId = input.secretId.trim()
+    if (!secretId) {
+      throw new Error('Especifica el secreto que deseas actualizar.')
+    }
+
+    const resp = await sm.send(
+      new PutSecretValueCommand({
+        SecretId: secretId,
+        SecretString: input.secretString
+      })
+    )
+
+    return {
+      arn: resp.ARN || '',
+      name: resp.Name || secretId,
+      versionId: resp.VersionId
+    }
+  }
+
+  async deleteSecret(params: {
+    secretId: string
+    recoveryWindowInDays?: number
+    forceDeleteWithoutRecovery?: boolean
+  }): Promise<{ arn: string; name: string; deletionDate?: string }> {
+    const sm = this.requireSecretsManager()
+    const secretId = params.secretId.trim()
+    if (!secretId) {
+      throw new Error('Especifica el secreto a eliminar.')
+    }
+
+    const resp = await sm.send(
+      new DeleteSecretCommand({
+        SecretId: secretId,
+        ForceDeleteWithoutRecovery: params.forceDeleteWithoutRecovery ? true : undefined,
+        RecoveryWindowInDays: params.forceDeleteWithoutRecovery
+          ? undefined
+          : Math.max(7, Math.min(30, params.recoveryWindowInDays ?? 30))
+      })
+    )
+
+    return {
+      arn: resp.ARN || '',
+      name: resp.Name || secretId,
+      deletionDate: resp.DeletionDate ? resp.DeletionDate.toISOString() : undefined
+    }
+  }
+
+  async restoreSecret(secretId: string): Promise<{ arn: string; name: string }> {
+    const sm = this.requireSecretsManager()
+    const trimmed = secretId.trim()
+    if (!trimmed) {
+      throw new Error('Especifica el secreto a restaurar.')
+    }
+
+    const resp = await sm.send(
+      new RestoreSecretCommand({
+        SecretId: trimmed
+      })
+    )
+
+    return {
+      arn: resp.ARN || '',
+      name: resp.Name || trimmed
     }
   }
 }

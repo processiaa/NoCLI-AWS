@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react'
 import {
   FolderKanban,
   Container,
+  SlidersHorizontal,
+  Lock,
   Shield,
   KeyRound,
   LogOut,
@@ -21,10 +23,12 @@ import {
 import { LoginSmartPaste } from './components/LoginSmartPaste'
 import { S3Explorer } from './components/S3Explorer'
 import { EcrManager } from './components/EcrManager'
+import { ParameterStoreManager } from './components/ParameterStoreManager'
+import { SecretsManagerView } from './components/SecretsManagerView'
 import { ProfilesPanel } from './components/ProfilesPanel'
 import { TransferStatusBar } from './components/TransferStatusBar'
 
-type ActiveSection = 's3' | 'ecr' | 'profiles'
+type ActiveSection = 's3' | 'ecr' | 'ssm' | 'secrets' | 'profiles'
 
 interface ToastItem {
   id: number
@@ -35,6 +39,18 @@ interface ToastItem {
 export default function App(): JSX.Element {
   const [identity, setIdentity] = useState<AwsIdentity | null>(null)
   const [activeSection, setActiveSection] = useState<ActiveSection>('s3')
+  const [mountedSections, setMountedSections] = useState<Record<ActiveSection, boolean>>({
+    s3: true,
+    ecr: false,
+    ssm: false,
+    secrets: false,
+    profiles: false
+  })
+
+  const handleSelectSection = (section: ActiveSection) => {
+    setActiveSection(section)
+    setMountedSections((prev) => (prev[section] ? prev : { ...prev, [section]: true }))
+  }
 
   // Estado de boveda cifrada (safeStorage / DPAPI)
   const [savedProfiles, setSavedProfiles] = useState<SavedProfileMeta[]>([])
@@ -129,6 +145,14 @@ export default function App(): JSX.Element {
   const handleDisconnect = async () => {
     await window.api.disconnectAws()
     setIdentity(null)
+    setActiveSection('s3')
+    setMountedSections({
+      s3: true,
+      ecr: false,
+      ssm: false,
+      secrets: false,
+      profiles: false
+    })
     setExpiredTokenMessage(null)
     setShowTokenModal(false)
     setTransfers([])
@@ -203,7 +227,7 @@ export default function App(): JSX.Element {
           <div>
             <span className="text-sm font-bold tracking-tight text-white">NoCLI AWS</span>
             <span className="ml-2 hidden sm:inline-block rounded-md border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-              Desktop S3 &amp; ECR
+              S3 · ECR · SSM · Secrets
             </span>
           </div>
         </div>
@@ -290,7 +314,7 @@ export default function App(): JSX.Element {
           <nav className="space-y-1">
             <button
               type="button"
-              onClick={() => setActiveSection('s3')}
+              onClick={() => handleSelectSection('s3')}
               className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
                 activeSection === 's3'
                   ? 'bg-amber-500 text-slate-950 font-semibold shadow'
@@ -303,7 +327,7 @@ export default function App(): JSX.Element {
 
             <button
               type="button"
-              onClick={() => setActiveSection('ecr')}
+              onClick={() => handleSelectSection('ecr')}
               className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
                 activeSection === 'ecr'
                   ? 'bg-amber-500 text-slate-950 font-semibold shadow'
@@ -316,7 +340,35 @@ export default function App(): JSX.Element {
 
             <button
               type="button"
-              onClick={() => setActiveSection('profiles')}
+              onClick={() => handleSelectSection('ssm')}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
+                activeSection === 'ssm'
+                  ? 'bg-amber-500 text-slate-950 font-semibold shadow'
+                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4 shrink-0" />
+              Parameter Store
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectSection('secrets')}
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
+                activeSection === 'secrets'
+                  ? 'bg-amber-500 text-slate-950 font-semibold shadow'
+                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+              }`}
+            >
+              <Lock className="h-4 w-4 shrink-0" />
+              Secrets Manager
+            </button>
+
+            <div className="my-2 border-t border-slate-800/80" />
+
+            <button
+              type="button"
+              onClick={() => handleSelectSection('profiles')}
               className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
                 activeSection === 'profiles'
                   ? 'bg-amber-500 text-slate-950 font-semibold shadow'
@@ -337,7 +389,7 @@ export default function App(): JSX.Element {
           </div>
         </aside>
 
-        {/* Area de Trabajo (Se mantienen montados S3 y ECR para no perder estado al cambiar de pestana) */}
+        {/* Area de Trabajo (Se montan bajo demanda al visitar cada modulo y se conservan en memoria) */}
         <main className="flex-1 overflow-hidden bg-slate-950">
           <div className={activeSection === 's3' ? 'h-full' : 'hidden'}>
             <S3Explorer
@@ -352,13 +404,35 @@ export default function App(): JSX.Element {
             />
           </div>
 
-          <div className={activeSection === 'ecr' ? 'h-full' : 'hidden'}>
-            <EcrManager
-              identity={identity}
-              onExpiredToken={handleExpiredToken}
-              onNotify={notify}
-            />
-          </div>
+          {mountedSections.ecr && (
+            <div className={activeSection === 'ecr' ? 'h-full' : 'hidden'}>
+              <EcrManager
+                identity={identity}
+                onExpiredToken={handleExpiredToken}
+                onNotify={notify}
+              />
+            </div>
+          )}
+
+          {mountedSections.ssm && (
+            <div className={activeSection === 'ssm' ? 'h-full' : 'hidden'}>
+              <ParameterStoreManager
+                identity={identity}
+                onExpiredToken={handleExpiredToken}
+                onNotify={notify}
+              />
+            </div>
+          )}
+
+          {mountedSections.secrets && (
+            <div className={activeSection === 'secrets' ? 'h-full' : 'hidden'}>
+              <SecretsManagerView
+                identity={identity}
+                onExpiredToken={handleExpiredToken}
+                onNotify={notify}
+              />
+            </div>
+          )}
 
           {activeSection === 'profiles' && (
             <ProfilesPanel
@@ -371,7 +445,7 @@ export default function App(): JSX.Element {
               onRemoveRecentUri={handleRemoveRecentUri}
               onOpenS3Uri={(uri) => {
                 setPendingS3Uri(uri)
-                setActiveSection('s3')
+                handleSelectSection('s3')
               }}
             />
           )}

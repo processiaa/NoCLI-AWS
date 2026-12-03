@@ -194,6 +194,121 @@ export interface PowerShellCommandBundle {
   expiresAt?: string
 }
 
+// ==================== AWS SSM PARAMETER STORE ====================
+
+export type SsmParameterType = 'String' | 'StringList' | 'SecureString'
+export type SsmParameterTier = 'Standard' | 'Advanced' | 'Intelligent-Tiering'
+
+export interface SsmParameterMetadata {
+  name: string
+  type: SsmParameterType | string
+  version: number
+  lastModifiedDate?: string
+  lastModifiedUser?: string
+  description?: string
+  tier?: SsmParameterTier | string
+  keyId?: string
+  dataType?: string
+  allowedPattern?: string
+}
+
+export interface SsmListParametersResult {
+  parameters: SsmParameterMetadata[]
+  nextToken?: string
+  source: 'describe' | 'by-path'
+  listRestricted?: boolean
+  restrictionMessage?: string
+}
+
+export interface SsmParameterDetail {
+  name: string
+  type: SsmParameterType | string
+  value: string
+  version: number
+  arn?: string
+  lastModifiedDate?: string
+  dataType?: string
+  decrypted: boolean
+}
+
+export interface SsmParameterHistoryItem {
+  name: string
+  type: SsmParameterType | string
+  value?: string
+  version: number
+  lastModifiedDate?: string
+  lastModifiedUser?: string
+  description?: string
+  labels: string[]
+}
+
+export interface SsmPutParameterInput {
+  name: string
+  value: string
+  type: SsmParameterType
+  description?: string
+  tier?: SsmParameterTier
+  keyId?: string
+  overwrite: boolean
+}
+
+// ==================== AWS SECRETS MANAGER ====================
+
+export interface SecretTagItem {
+  key: string
+  value: string
+}
+
+export interface SecretListItem {
+  arn: string
+  name: string
+  description?: string
+  kmsKeyId?: string
+  rotationEnabled?: boolean
+  lastChangedDate?: string
+  lastAccessedDate?: string
+  lastRotatedDate?: string
+  createdDate?: string
+  deletedDate?: string
+  tags: SecretTagItem[]
+}
+
+export interface SecretListResult {
+  secrets: SecretListItem[]
+  nextToken?: string
+  listRestricted?: boolean
+  restrictionMessage?: string
+}
+
+export interface SecretDetail extends SecretListItem {
+  versionIdsToStages: Record<string, string[]>
+  owningService?: string
+}
+
+export interface SecretValueResult {
+  arn: string
+  name: string
+  versionId?: string
+  versionStages: string[]
+  createdDate?: string
+  secretString?: string
+  isBinary: boolean
+  binaryBase64?: string
+  isJsonObject: boolean
+}
+
+export interface SecretCreateInput {
+  name: string
+  description?: string
+  secretString: string
+  kmsKeyId?: string
+}
+
+export interface SecretUpdateValueInput {
+  secretId: string
+  secretString: string
+}
+
 export const AWS_REGIONS: Array<{ code: string; label: string }> = [
   { code: 'us-east-1', label: 'us-east-1 (EE. UU. Este - N. Virginia)' },
   { code: 'us-east-2', label: 'us-east-2 (EE. UU. Este - Ohio)' },
